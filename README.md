@@ -4,11 +4,15 @@ Lists AWS resources that carry your project's tag but appear in no Terraform sta
 and `terraform destroy` will never remove them, because Terraform does not know they exist.
 
 ```sh
+go install github.com/Nitaru/tfdrift/cmd/tfdrift@latest
+
 terraform state pull | tfdrift -tag Project=my-project -region eu-north-1 -
 tfdrift -tag Project=my-project main.tfstate bootstrap.tfstate      # several stacks share one tag
 ```
 
 Exit status: `0` no orphans, `1` orphans found, `2` error. A scheduled CI job can fail on `1`.
+`-ignore ARN-prefix` (repeatable) reports matching orphans as ignored instead. AWS credentials come from the default chain;
+the only permission needed is `tag:GetResources`.
 
 ## Why it exists
 

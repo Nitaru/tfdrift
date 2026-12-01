@@ -7,9 +7,6 @@ import (
 	"testing"
 )
 
-// The specification for Parse. Run with: go test ./internal/state/ -v
-// Every test here fails until Parse is written; they pass when it does what the comment on Parse says.
-
 func TestParseFixture(t *testing.T) {
 	f, err := os.Open("testdata/terraform.tfstate")
 	if err != nil {

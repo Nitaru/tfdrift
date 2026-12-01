@@ -11,7 +11,6 @@ import (
 
 const fixture = "../../internal/state/testdata/terraform.tfstate"
 
-// fakeAWS returns a lister that answers with fixed ARNs, so the CLI is tested end to end without AWS.
 func fakeAWS(arns ...string) lister {
 	return func(_ context.Context, region, _, _ string) ([]string, string, error) {
 		if region == "" {
@@ -31,8 +30,8 @@ func TestRunExitCodes(t *testing.T) {
 		args     []string
 		aws      lister
 		wantCode int
-		wantOut  string // a substring of stdout
-		wantErr  string // a substring of stderr
+		wantOut  string // substring of stdout
+		wantErr  string // substring of stderr
 	}{
 		{"clean", []string{"-tag", "Project=demo", fixture}, fakeAWS(vpc, nat), exitClean, "matched 2, orphans 0", ""},
 		{"orphan found", []string{"-tag", "Project=demo", fixture}, fakeAWS(vpc, nat, orphan), exitOrphans, "ORPHAN  " + orphan, ""},
@@ -49,7 +48,7 @@ func TestRunExitCodes(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			var out, errOut bytes.Buffer // bytes.Buffer is an io.Writer that keeps what was written
+			var out, errOut bytes.Buffer
 			code := run(c.args, strings.NewReader(""), &out, &errOut, c.aws)
 			if code != c.wantCode {
 				t.Errorf("exit code %d, want %d\nstdout: %s\nstderr: %s", code, c.wantCode, out.String(), errOut.String())
@@ -64,7 +63,6 @@ func TestRunExitCodes(t *testing.T) {
 	}
 }
 
-// "-" reads the state from stdin, which is how `terraform state pull | tfdrift ... -` works.
 func TestRunReadsStdin(t *testing.T) {
 	data, err := os.ReadFile(fixture)
 	if err != nil {

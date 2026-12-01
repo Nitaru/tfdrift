@@ -1,5 +1,4 @@
-// Package drift compares what Terraform manages with what AWS reports, and finds orphans:
-// resources that carry the project's tag in AWS but appear in no state file.
+// Package drift finds orphans: resources tagged for a project in AWS that no Terraform state accounts for.
 package drift
 
 import (
@@ -9,27 +8,21 @@ import (
 	"github.com/Nitaru/tfdrift/internal/state"
 )
 
-// Report is the result of one comparison.
+// Report is the result of comparing live ARNs with managed resources.
 type Report struct {
-	Live    int      // how many tagged ARNs AWS returned
-	Matched int      // how many of them a state file accounts for
-	Orphans []string // the rest, sorted: in AWS, tagged, but Terraform does not know them
-	Ignored []string // orphans that matched an ignore prefix, sorted (reported, but not an error)
+	Live    int
+	Matched int
+	Orphans []string // sorted
+	Ignored []string // orphans matching an ignore prefix, sorted
 }
 
-// Find returns which live ARNs no managed resource accounts for.
+// Find classifies each live ARN. An ARN is accounted for when a managed resource has:
+//   - the same ARN,
+//   - an ID equal to the ARN (aws_sns_topic), or
+//   - an ID equal to the ARN's segment after the last "/" (aws_nat_gateway has no arn in state).
 //
-// A live ARN is accounted for when some state resource has:
-//  1. the same ARN, or
-//  2. an ID equal to the whole ARN (aws_sns_topic uses its ARN as its ID), or
-//  3. an ID equal to the part after the last "/" of the ARN. This covers resources whose state has no "arn"
-//     attribute, such as aws_nat_gateway: arn:aws:ec2:eu-north-1:123:natgateway/nat-0abc has ID nat-0abc.
-//     Only after a "/": names after a ":" (alarm:my-alarm) are not unique across types, so they could hide an orphan.
-//
-// Live ARNs that start with any of the ignore prefixes go to Ignored instead of Orphans.
+// Segments after ":" are not matched against IDs: names are not unique across resource types.
 func Find(managed []state.Resource, live []string, ignore []string) Report {
-	// A map used as a set: lookup is O(1), so the whole comparison is O(state + live), not O(state * live).
-	// struct{} takes no memory; we only care whether a key is present.
 	known := make(map[string]struct{}, 2*len(managed))
 	for _, r := range managed {
 		if r.ARN != "" {
@@ -42,30 +35,27 @@ func Find(managed []state.Resource, live []string, ignore []string) Report {
 
 	rep := Report{Live: len(live)}
 	for _, arn := range live {
-		if isKnown(known, arn) {
+		switch {
+		case isKnown(known, arn):
 			rep.Matched++
-			continue
-		}
-		if hasAnyPrefix(arn, ignore) {
+		case hasAnyPrefix(arn, ignore):
 			rep.Ignored = append(rep.Ignored, arn)
-			continue
+		default:
+			rep.Orphans = append(rep.Orphans, arn)
 		}
-		rep.Orphans = append(rep.Orphans, arn)
 	}
-	// AWS returns ARNs in no promised order; sorting makes the output stable for humans, diffs and tests.
 	sort.Strings(rep.Orphans)
 	sort.Strings(rep.Ignored)
 	return rep
 }
 
 func isKnown(known map[string]struct{}, arn string) bool {
-	if _, ok := known[arn]; ok { // the "comma ok" form: ok is false when the key is absent
+	if _, ok := known[arn]; ok {
 		return true
 	}
 	if i := strings.LastIndex(arn, "/"); i >= 0 {
-		if _, ok := known[arn[i+1:]]; ok { // arn[i+1:] is everything after the last "/"
-			return true
-		}
+		_, ok := known[arn[i+1:]]
+		return ok
 	}
 	return false
 }

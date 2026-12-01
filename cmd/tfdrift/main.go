@@ -30,16 +30,13 @@ const (
 )
 
 func main() {
-	// main only wires real things (the OS, AWS) into run; everything testable lives in run.
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, awsLister))
 }
 
-// lister is what run needs from AWS: "give me the ARNs tagged key=value, and the region you looked in".
-// A function type is the lightest possible interface: the test passes a plain func.
+// lister returns the ARNs tagged key=value and the region it queried.
 type lister func(ctx context.Context, region, key, value string) (arns []string, usedRegion string, err error)
 
-// awsLister is the real lister: credentials and region come from the usual AWS chain
-// (environment, ~/.aws/config, SSO, or the OIDC role in CI), unless -region overrides the region.
+// awsLister uses the default AWS credential chain; region overrides the configured region when set.
 func awsLister(ctx context.Context, region, key, value string) ([]string, string, error) {
 	var opts []func(*config.LoadOptions) error
 	if region != "" {
@@ -56,8 +53,7 @@ func awsLister(ctx context.Context, region, key, value string) ([]string, string
 	return arns, cfg.Region, err
 }
 
-// stringList is a flag that may be given several times: -ignore a -ignore b.
-// Implementing String and Set makes it a flag.Value, so the flag package accepts it.
+// stringList is a repeatable flag.
 type stringList []string
 
 func (s *stringList) String() string     { return strings.Join(*s, ",") }
@@ -90,7 +86,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, list lister) 
 		return exitError
 	}
 
-	// Read every state file first: a typo in a path should fail before we spend an API call.
+	// Parse all state files before calling AWS so a bad path fails fast.
 	var managed []state.Resource
 	for _, path := range fs.Args() {
 		res, err := readState(path, stdin)
@@ -101,9 +97,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, list lister) 
 		managed = append(managed, res...)
 	}
 
-	// A deadline, so a hung network call cannot hang a CI job forever.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel() // defer runs when run returns, whichever return that is
+	defer cancel()
 
 	live, usedRegion, err := list(ctx, *region, key, value)
 	if err != nil {

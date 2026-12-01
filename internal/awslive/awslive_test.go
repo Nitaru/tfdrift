@@ -11,8 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/resourcegroupstaggingapi/types"
 )
 
-// fakeTagging satisfies tagging.GetResourcesAPIClient. It serves pages[0], then pages[1], ...
-// and records every input it received so the test can check what was asked.
+// fakeTagging serves pages in order and records each request.
 type fakeTagging struct {
 	pages []*tagging.GetResourcesOutput
 	err   error
@@ -38,7 +37,7 @@ func page(token string, arns ...string) *tagging.GetResourcesOutput {
 func TestTaggedARNsFollowsPages(t *testing.T) {
 	f := &fakeTagging{pages: []*tagging.GetResourcesOutput{
 		page("next-1", "arn:a", "arn:b"),
-		page("", "arn:c"), // an empty token means "last page"
+		page("", "arn:c"),
 	}}
 
 	got, err := TaggedARNs(context.Background(), f, "Project", "demo")
@@ -63,7 +62,7 @@ func TestTaggedARNsFollowsPages(t *testing.T) {
 func TestTaggedARNsReturnsAPIErrors(t *testing.T) {
 	denied := errors.New("AccessDeniedException")
 	_, err := TaggedARNs(context.Background(), &fakeTagging{err: denied}, "Project", "demo")
-	if !errors.Is(err, denied) { // works because the error was wrapped with %w
+	if !errors.Is(err, denied) {
 		t.Errorf("got %v, want an error wrapping %v", err, denied)
 	}
 }

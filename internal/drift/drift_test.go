@@ -9,8 +9,6 @@ import (
 
 const acct = "arn:aws:ec2:eu-north-1:123456789012:"
 
-// A table test: each row is one scenario, and the loop runs them all as named subtests.
-// To add a case, add a row. Run one with: go test ./internal/drift/ -run 'TestFind/nat' -v
 func TestFind(t *testing.T) {
 	managed := []state.Resource{
 		{Address: "module.network.aws_vpc.this", ID: "vpc-1", ARN: acct + "vpc/vpc-1"},
@@ -47,13 +45,12 @@ func TestFind(t *testing.T) {
 			want: Report{Live: 1, Matched: 1},
 		},
 		{
-			// The bug this tool exists for: an interrupted apply left a second NAT gateway that the state never recorded.
+			// An interrupted apply created a NAT gateway that never reached the state.
 			name: "orphaned nat gateway",
 			live: []string{acct + "natgateway/nat-1", acct + "natgateway/nat-08d059058818131c8"},
 			want: Report{Live: 2, Matched: 1, Orphans: []string{acct + "natgateway/nat-08d059058818131c8"}},
 		},
 		{
-			// A name after ":" must not match an ID: an orphaned SNS topic called cpu-high is still an orphan.
 			name: "name after a colon is not matched against ids",
 			live: []string{"arn:aws:sns:eu-north-1:123456789012:cpu-high"},
 			want: Report{Live: 1, Orphans: []string{"arn:aws:sns:eu-north-1:123456789012:cpu-high"}},
@@ -82,8 +79,6 @@ func TestFind(t *testing.T) {
 	}
 }
 
-// Two state files (for example the main stack and a bootstrap stack) are just a longer slice:
-// the caller appends them, and an ARN known to either one is not an orphan.
 func TestFindAcrossStates(t *testing.T) {
 	main := []state.Resource{{ID: "vpc-1", ARN: acct + "vpc/vpc-1"}}
 	bootstrap := []state.Resource{{ID: "tfstate-bucket", ARN: "arn:aws:s3:::tfstate-bucket"}}
