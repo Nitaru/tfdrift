@@ -31,6 +31,12 @@ func TestParseFixture(t *testing.T) {
 			ID: "tfdemo-cpu-high", ARN: "arn:aws:cloudwatch:eu-north-1:123456789012:alarm:tfdemo-cpu-high"},
 		{Address: "aws_sns_topic.alarms", Type: "aws_sns_topic", ID: "arn:aws:sns:eu-north-1:123456789012:tfdemo-alarms",
 			ARN: "arn:aws:sns:eu-north-1:123456789012:tfdemo-alarms"},
+		{Address: "module.bastion.aws_key_pair.this", Type: "aws_key_pair", ID: "tfdemo-bastion",
+			ARN:      "arn:aws:ec2:eu-north-1:123456789012:key-pair/tfdemo-bastion",
+			OtherIDs: []string{"key-0932aac3ab68d555f"}},
+		{Address: "module.bastion.aws_instance.bastion", Type: "aws_instance", ID: "i-0e715bf0555d2ecde",
+			ARN:      "arn:aws:ec2:eu-north-1:123456789012:instance/i-0e715bf0555d2ecde",
+			OtherIDs: []string{"vol-0bac40424dccd525e", "vol-0dddeeeeffff00001"}},
 	}
 
 	if !reflect.DeepEqual(got, want) {

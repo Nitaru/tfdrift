@@ -19,7 +19,8 @@ type Report struct {
 // Find classifies each live ARN. An ARN is accounted for when a managed resource has:
 //   - the same ARN,
 //   - an ID equal to the ARN (aws_sns_topic), or
-//   - an ID equal to the ARN's segment after the last "/" (aws_nat_gateway has no arn in state).
+//   - an ID or one of its OtherIDs equal to the ARN's segment after the last "/"
+//     (aws_nat_gateway has no arn in state; key pairs and instance volumes are found through OtherIDs).
 //
 // Segments after ":" are not matched against IDs: names are not unique across resource types.
 func Find(managed []state.Resource, live []string, ignore []string) Report {
@@ -30,6 +31,9 @@ func Find(managed []state.Resource, live []string, ignore []string) Report {
 		}
 		if r.ID != "" {
 			known[r.ID] = struct{}{}
+		}
+		for _, id := range r.OtherIDs {
+			known[id] = struct{}{}
 		}
 	}
 

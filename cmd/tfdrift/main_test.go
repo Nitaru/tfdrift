@@ -70,7 +70,7 @@ func TestRunReadsStdin(t *testing.T) {
 	}
 	var out, errOut bytes.Buffer
 	code := run([]string{"-tag", "Project=demo", "-"}, bytes.NewReader(data), &out, &errOut, fakeAWS())
-	if code != exitClean || !strings.Contains(out.String(), "6 managed resources in 1 state file") {
+	if code != exitClean || !strings.Contains(out.String(), "8 managed resources in 1 state file") {
 		t.Errorf("code %d, stdout %q, stderr %q", code, out.String(), errOut.String())
 	}
 }

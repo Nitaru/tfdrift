@@ -16,6 +16,8 @@ func TestFind(t *testing.T) {
 		{Address: "aws_sns_topic.alarms", ID: "arn:aws:sns:eu-north-1:123456789012:alarms", ARN: ""},
 		{Address: "aws_cloudwatch_metric_alarm.cpu", ID: "cpu-high",
 			ARN: "arn:aws:cloudwatch:eu-north-1:123456789012:alarm:cpu-high"},
+		{Address: "aws_key_pair.this", ID: "bastion", ARN: acct + "key-pair/bastion", OtherIDs: []string{"key-1"}},
+		{Address: "aws_instance.bastion", ID: "i-1", ARN: acct + "instance/i-1", OtherIDs: []string{"vol-1"}},
 	}
 
 	cases := []struct {
@@ -54,6 +56,17 @@ func TestFind(t *testing.T) {
 			name: "name after a colon is not matched against ids",
 			live: []string{"arn:aws:sns:eu-north-1:123456789012:cpu-high"},
 			want: Report{Live: 1, Orphans: []string{"arn:aws:sns:eu-north-1:123456789012:cpu-high"}},
+		},
+		{
+			// The state arn uses the key name; AWS lists the key pair under its key-... ID.
+			name: "key pair matched by key_pair_id",
+			live: []string{acct + "key-pair/key-1"},
+			want: Report{Live: 1, Matched: 1},
+		},
+		{
+			name: "instance root volume matched through the instance",
+			live: []string{acct + "volume/vol-1"},
+			want: Report{Live: 1, Matched: 1},
 		},
 		{
 			name: "orphans come back sorted",

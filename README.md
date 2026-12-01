@@ -30,8 +30,10 @@ noticing a number.
    (`tag:GetResources`) instead of one `List*` permission per resource type.
 3. **Compare** (`internal/drift`): a tagged ARN is accounted for when a state resource has the same ARN, an ID equal to the
    whole ARN (SNS topics), or an ID equal to the part after the last `/` (NAT gateways have no `arn` in state, but their ARN
-   ends in `natgateway/nat-...`). Names after a `:` are deliberately not matched: an SNS topic called `cpu-high` must not be
-   hidden by an alarm called `cpu-high`.
+   ends in `natgateway/nat-...`). A few types need extra IDs from the state, found on the live run below: `aws_key_pair`
+   (its state `arn` uses the key name, AWS uses `key-pair/key-...`, so `key_pair_id` is used) and `aws_instance` (the volumes it
+   creates carry its tags but have no resource of their own, so `root_block_device`/`ebs_block_device` volume IDs are used).
+   Names after a `:` are deliberately not matched: an SNS topic called `cpu-high` must not be hidden by an alarm called `cpu-high`.
 
 **Why only orphans, not the opposite** (in the state, gone from AWS): `terraform plan -refresh-only` already reports that, and the
 Tagging API cannot see untaggable types such as `aws_route_table_association`, so checking that direction here would be mostly
@@ -39,29 +41,40 @@ false alarms.
 
 ## Results (measured 2026-12-01, against my AWS account)
 
-The main stack was destroyed at the time, so its state was empty; the bootstrap stack (the state bucket) was live.
+**Full stack up** ([aws-terraform-hands-on](https://github.com/Nitaru/AWS-Terraform-Hands-On), 46 resources, plus the bootstrap
+stack). AWS returned 40 tagged ARNs; the state files hold 52 managed resources (the rest are untaggable: route table
+associations, policy attachments, IAM).
 
-| Run | What AWS had with the tag | Result |
-|---|---|---|
-| dev state only | state bucket, 2 KMS keys | 3 orphans, exit 1. Correct: the bucket belongs to another state. |
-| dev + bootstrap state | same | bucket matched, 2 orphans (the KMS keys), exit 1 |
-| same, plus an SNS topic I created by hand with the tag | + the topic | the topic reported as an orphan on the **first** run, exit 1 |
-| same, right after deleting the topic | | topic gone from the report immediately |
-| `-region us-east-1` | | the API returned 403 for my IAM user; tfdrift printed it and exited 2 |
+| Run | Result |
+|---|---|
+| First version | 36 matched, **4 orphans**, exit 1. Two were false positives: the bastion's key pair and its root EBS volume (see "Compare" above). |
+| After fixing the matching (with tests) | 38 matched, 2 orphans: the KMS keys explained below |
+| Same, `-ignore` for those two keys | 38 matched, 2 ignored, **exit 0** |
+| **The original bug, replayed:** NAT gateway removed from a copy of the state, AWS unchanged | **1 orphan: exactly that NAT gateway**, exit 1 |
+
+The live NAT gateway (which has no `arn` in state) matched through the "after the last `/`" rule.
+
+**Stack destroyed** (only the bootstrap stack live):
+
+| Run | Result |
+|---|---|
+| dev + bootstrap state | state bucket matched, 2 orphans (KMS keys), exit 1 |
+| plus an SNS topic I created by hand with the tag | the topic reported as an orphan on the **first** run |
+| right after deleting the topic | gone from the report immediately |
+| `-region us-east-1` | the API returned 403 for my IAM user; tfdrift printed it and exited 2 |
 
 The two KMS keys are a real finding, and a lesson. `terraform destroy` removed them from the state, but AWS keeps a deleted
-KMS key for a 7 to 30 day waiting period (`PendingDeletion`) and it keeps its tags. tfdrift is right that they exist outside
-Terraform; its "import or delete them" hint is wrong for them, since they are already being deleted. `-ignore
-arn:aws:kms:` silences them until then.
+KMS key for a 7 to 30 day waiting period (`PendingDeletion`), tags included. tfdrift is right that they exist outside
+Terraform; its "import or delete them" hint is wrong for them, since they are already being deleted. `-ignore` handles them.
 
 ## What is tested
 
 `go test ./...`, run by CI on every push (with the race detector):
 
 - **State parsing:** a realistic fixture with a data source, a module, `count` indexes, a `for_each` string key, a NAT gateway
-  without `arn` and a root resource. Bad input (not JSON, format v3, no version) must return an error.
+  without `arn`, a root resource, a key pair and an instance with root and extra EBS volumes. Bad input (not JSON, format v3, no version) must return an error.
 - **Matching:** a table test with each rule, including the orphaned-NAT scenario from the story above. To check that these
-  tests can fail, I disabled the "after the last `/`" rule: two cases failed, as they should.
+  tests can fail, I disabled the "after the last `/`" rule, then the extra-ID rule: two cases failed each time, as they should.
 - **AWS adapter:** a fake API serving two pages. The test checks that resources from both pages are returned, that the second
   call sends the token from the first, that the tag filter is right, and that API errors are wrapped rather than swallowed.
 - **CLI:** exit codes and output for clean, orphan found, orphan ignored, missing flags, missing file, an AWS error, and
@@ -69,8 +82,8 @@ arn:aws:kms:` silences them until then.
 
 ## What is not tested, and known blind spots
 
-- **The NAT gateway ID rule against a live NAT gateway.** It is covered by unit tests only. A live check needs the full stack
-  up, which costs money; not done yet.
+- **Resource types my stack does not use.** Other types may have the same ARN quirks as key pairs; each one found needs a rule
+  and a test. Volumes attached to ASG instances were not checked (those instances are not tagged in my stack).
 - **IAM is invisible.** My OIDC role and provider carry the tag, but the Tagging API in eu-north-1 does not return them, and
   us-east-1 refused my user (403). IAM orphans would be missed.
 - **Untagged resources are invisible.** That includes anything created outside the provider's `default_tags`, and things AWS
