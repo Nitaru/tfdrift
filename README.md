@@ -54,6 +54,20 @@ associations, policy attachments, IAM).
 
 The live NAT gateway (which has no `arn` in state) matched through the "after the last `/`" rule.
 
+**Right after `terraform destroy`** (46 destroyed; the EC2 API showed 0 instances, NAT gateways, Elastic IPs and load
+balancers), tfdrift reported 12 EC2 orphans besides the KMS keys. Every one of them was already gone: the instance
+terminated, the NAT gateway deleted, the rest NotFound. The Tagging API keeps listing deleted EC2 resources. I ran tfdrift
+every 2 minutes to measure for how long:
+
+| Minutes after destroy | Deleted resources still listed |
+|---|---|
+| 0 to 70 | 12 of 12 |
+| 72 | 11 |
+| 90 (end of the measurement) | 8, including the NAT gateway and the instance |
+
+So do not run tfdrift within about 1.5 hours of a destroy in the same account, or it will report resources that no longer
+exist. An SNS topic, by contrast, left the listing immediately.
+
 **Stack destroyed** (only the bootstrap stack live):
 
 | Run | Result |
@@ -88,6 +102,8 @@ Terraform; its "import or delete them" hint is wrong for them, since they are al
   us-east-1 refused my user (403). IAM orphans would be missed.
 - **Untagged resources are invisible.** That includes anything created outside the provider's `default_tags`, and things AWS
   creates on your behalf (the network interface behind a NAT gateway).
+- **Recently deleted EC2 resources** stay in the Tagging API for over 90 minutes (measured above) and show up as orphans.
+  A fix would be to confirm each EC2 orphan with a `Describe*` call before reporting it; not built.
 - **One region per run.** Run it once per region you use.
 - **Remote state is read through `terraform state pull`**, not directly from S3.
 - **Large accounts.** Pagination is tested with a fake API, but never against more than 100 real resources.
