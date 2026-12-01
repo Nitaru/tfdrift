@@ -1,105 +1,45 @@
 # Learning Go with tfdrift
 
-You write the core of this tool; each step has tests that define "done". Run them, read the failure, change code, repeat.
+The code is commented for reading. Go through it in this order, run the tests after each file, then rebuild it yourself
+(see "Rebuild it" at the end).
 
 ```sh
 cd ~/Devops/tfdrift
-go test ./internal/state/ -v      # run the tests for one package, with names
+go test ./... -v                  # every test, with names
+go test ./internal/drift/ -run 'TestFind/nat' -v   # one subtest
 go vet ./...                      # catches common mistakes
-gofmt -w .                        # formats your code the standard Go way (always run before committing)
+gofmt -w .                        # standard formatting (CI fails without it)
+go build -o tfdrift ./cmd/tfdrift && ./tfdrift     # build and see the usage
 ```
 
-Editor: VS Code with the official "Go" extension (it installs gopls, which shows errors as you type and completes code).
+## Reading order
 
----
+| # | File | What to look for |
+|---|---|---|
+| 1 | `internal/state/state.go` | Structs with JSON tags that mirror the file, `*int` to tell "missing" from 0, `any` plus a type switch for `index_key` (JSON numbers become `float64`!), errors wrapped with `%w`. |
+| 2 | `internal/state/state_test.go` | `reflect.DeepEqual` to compare slices of structs; `t.Run` subtests for each bad input. |
+| 3 | `internal/drift/drift.go` | A `map[string]struct{}` used as a set, the "comma ok" lookup `_, ok := m[k]`, slicing a string `arn[i+1:]`, sorting for stable output. |
+| 4 | `internal/drift/drift_test.go` | The **table test**, the most common Go test pattern: one row per scenario, one loop. |
+| 5 | `internal/awslive/awslive.go` | Depending on an **interface** (anything with a `GetResources` method) instead of the concrete AWS client, and the SDK paginator. |
+| 6 | `internal/awslive/awslive_test.go` | A hand-written fake that records its calls. No mock framework is needed: the fake only has to satisfy the interface. |
+| 7 | `cmd/tfdrift/main.go` | `main` stays tiny and `run` takes its inputs as parameters (args, stdin, stdout, a lister func), so it can be tested. A custom `flag.Value` for a repeatable flag, `context.WithTimeout`, `defer`, exit codes. |
+| 8 | `cmd/tfdrift/main_test.go` | `bytes.Buffer` as a fake stdout; testing the whole CLI against a fake AWS. |
 
-## Step 1: read a Terraform state file (`internal/state/state.go`)
+## Ideas worth being able to explain in an interview
 
-**Goal:** turn the JSON in `internal/state/testdata/terraform.tfstate` into a `[]Resource`. Open that file first and look at its shape:
-a top-level object with `version` and a `resources` array; each resource has `mode`, `type`, `name`, sometimes `module`, and an
-`instances` array; each instance has `attributes` (with `id`, sometimes `arn`) and sometimes `index_key`.
+- **Why an interface at the AWS boundary?** The comparison logic is tested in milliseconds without credentials or a network;
+  only the thin adapter touches AWS.
+- **Why the Tagging API?** One read-only permission covers every service. The price is its blind spots (untagged resources,
+  IAM), and the README lists them.
+- **Why exit codes 0, 1 and 2?** So CI can tell "drift found" apart from "the tool broke".
+- **Why does the KMS result matter?** Destroy does not mean gone: KMS keys wait 7 to 30 days in `PendingDeletion`.
 
-### The Go you need
+## Rebuild it
 
-**1. Structs that mirror JSON.** Describe the parts of the JSON you care about; the decoder fills them in and ignores the rest.
-The text in backquotes is a *struct tag*: it tells the decoder which JSON key goes into which field.
-
-```go
-type person struct {
-	Name string `json:"name"`
-	Age  int    `json:"age"`
-	Pets []pet  `json:"pets"`   // a JSON array of objects becomes a slice of structs
-}
-type pet struct {
-	Kind string `json:"kind"`
-}
-```
-
-A struct can contain another struct, so you can mirror nested JSON (`resources` → `instances` → `attributes`) with several small
-types. They can stay lowercase (unexported): only this package uses them.
-
-**2. Decoding.** `r` is an `io.Reader` (a file, a string, a network response: anything you can read bytes from).
-
-```go
-var p person
-if err := json.NewDecoder(r).Decode(&p); err != nil {   // &p: "here is where to write"; Decode fills p in place
-	return nil, fmt.Errorf("reading state: %w", err)     // %w wraps the original error so callers can still inspect it
-}
-```
-
-**3. Errors are values, not exceptions.** A Go function that can fail returns `(result, error)`. The caller checks `if err != nil`
-right away. To create a new error: `fmt.Errorf("state version %d is not supported", v)`.
-
-**4. "Missing" versus "zero".** If `version` is absent from the JSON, an `int` field stays `0`, so you cannot tell "missing" from
-"0". One test sends no version at all. A *pointer* (`*int`) stays `nil` when the key is missing:
-
-```go
-Version *int `json:"version"`
-...
-if f.Version == nil || *f.Version != 4 { ... }   // *f.Version reads the number the pointer points to
-```
-
-**5. Loops and slices.**
-
-```go
-var out []Resource                 // an empty slice (nil is fine to append to)
-for _, res := range f.Resources {  // range gives (index, value); _ ignores the index
-	if res.Mode != "managed" {
-		continue                     // skip to the next item
-	}
-	out = append(out, Resource{Type: res.Type})   // append returns the grown slice: always reassign
-}
-```
-
-**6. The tricky one: `index_key` can be a number or a string.** Use the type `any` (any value at all), then a *type switch* to
-see what the decoder put there. Careful: **JSON numbers decode as `float64`** when the target is `any`, not `int`.
-
-```go
-IndexKey any `json:"index_key"`
-...
-switch k := in.IndexKey.(type) {
-case float64:
-	addr += fmt.Sprintf("[%d]", int(k))   // 0.0 -> "[0]"
-case string:
-	addr += fmt.Sprintf("[%q]", k)        // %q adds the double quotes: cpu-high -> ["cpu-high"]
-}                                         // no case matches when index_key is absent (nil): add nothing
-```
-
-**7. Building strings.** `+` joins strings: `res.Type + "." + res.Name`. Add the module prefix only when `res.Module != ""`.
-
-### How to work through it
-1. Write the structs that mirror the JSON. Run the tests: they still fail, but now with a different message.
-2. Decode and check the version. `TestParseRejectsBadInput` should stay green, now for the right reason.
-3. Loop, skip data sources, build each Resource. `TestParseSkipsDataSources`, then `TestParseFixture`, turn green.
-4. When it fails, read the test output: `TestParseFixture` prints every resource you returned next to what it expected.
-
-Stuck for more than 15 minutes on one thing? Ask. Getting unstuck quickly is part of learning, not cheating.
-
-When all three tests pass, run `gofmt -w . && go vet ./...` and tell me "step 1 done": I review it like a pull request.
-
----
-
-## Next steps (later)
-2. **The comparison** (`internal/drift`): given what Terraform has and what AWS has, report orphans and ghosts. Maps and table tests.
-3. **AWS** (I write it, you read it): the Resource Groups Tagging API behind an interface, so step 2 never needs AWS in tests.
-4. **CLI, CI and a live run** against your real stack, then a README with measured results, and a LinkedIn post.
+1. `git checkout -b rebuild`, then empty the body of `state.Parse` (leave the tests) and write it again until
+   `go test ./internal/state/` passes.
+2. Do the same for `drift.Find`.
+3. Add a feature with its test first. Two good ones:
+   - a `-json` flag that prints the report as JSON (`encoding/json`, `json.MarshalIndent`);
+   - looking up each orphaned KMS key's state and printing "pending deletion" next to it. This needs a second small
+     interface for the KMS `DescribeKey` call, and a fake in the test.
